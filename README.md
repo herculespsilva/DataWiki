@@ -2,6 +2,78 @@
 
 Plataforma web de **documentação técnica corporativa** (estilo Microsoft Learn / Azure DevOps Wiki): Markdown com preview, árvore de páginas, **multi-tenant**, **PostgreSQL**, **templates de projeto dinâmicos**, **versionamento** (wiki e projetos) com autor e diff, **SSO Microsoft (Entra ID)** e modo de desenvolvimento por e-mail.
 
+## O que foi entregue
+
+### Visão geral
+
+- Aplicação **Next.js 14** (App Router), **TypeScript**, **Tailwind CSS**, **Prisma** e **PostgreSQL**.
+- Interface inspirada em wiki corporativa Microsoft / Azure DevOps: **menu lateral em árvore**, **breadcrumb**, **cabeçalho com busca**, **tema claro e escuro**, tipografia e componentes consistentes.
+- **Multi-tenant** com isolamento por `Tenant` e papéis em `TenantMember` (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`). Rotas de API sob `/api/tenants/[tenantSlug]/...` validam sessão e acesso ao tenant.
+
+### Documentação wiki (Markdown)
+
+- **Página principal do cliente** editável em Markdown (dashboard com projetos e servidores).
+- **Subpáginas** em árvore (`parentId` em `WikiPage`).
+- **Editor** com modo dividido (Markdown + preview em tempo real).
+- Suporte a **GFM**: tabelas, listas de verificação, blocos de código.
+- **Callouts** em bloco com primeira linha no estilo `[!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!IMPORTANT]`, `[!CAUTION]` seguida do conteúdo.
+- **Links internos** entre páginas: `[[slug-da-pagina|Título opcional]]` (resolvido para rotas da wiki do cliente).
+- **Anexos** por contexto (página wiki, projeto ou página do cliente); ficheiros gravados em `uploads/<tenantId>/` (em produção, migrar para object storage).
+
+### Versionamento e histórico (wiki)
+
+- Cada alteração gera registo em `WikiPageVersion` com **autor**, **data/hora**, **tipo** (`CREATE`, `UPDATE`, `RESTORE`), **comentário opcional** e **conteúdo anterior**.
+- Página de histórico com **diff entre duas versões** via query string `?v1=N&v2=M` (diff por linhas).
+- **Restauração** de uma versão anterior (cria nova revisão do tipo restore).
+
+### Autenticação
+
+- **SSO Microsoft (Entra ID / Azure AD)** via NextAuth quando as variáveis `AZURE_AD_CLIENT_ID`, `AZURE_AD_CLIENT_SECRET` e `AZURE_AD_TENANT_ID` estão definidas.
+- Em **desenvolvimento**, login alternativo por **e-mail** (provider `dev-email`) para testar sem Azure.
+- Novos utilizadores podem ser associados ao tenant `demo` (ver seed e eventos NextAuth).
+
+### Clientes, servidores e projetos
+
+- **Clientes**: nome, slug, corpo Markdown, tags, ambiente, status.
+- **Servidores** por cliente (hostname, IP, função, ambiente, status, notas Markdown, tags).
+- **Projetos** por cliente, cada um ligado a um **template**; preenchimento por **secções dinâmicas** (campos no banco, não hardcoded na app).
+
+### Templates de projeto dinâmicos (PostgreSQL)
+
+- **Templates** (`ProjectTemplate`) e **secções** (`ProjectTemplateSection`) com `key`, título, ordem, texto de ajuda e **tipo de campo**: `MARKDOWN`, `LONG_TEXT`, `TEXT`, `CHECKLIST`, `BOOLEAN`.
+- **Valores** por projeto (`ProjectSectionValue`): a interface do projeto **lê sempre a estrutura atual do template**; alterar títulos, ordem ou tipos reflete na visualização de todos os projetos desse template.
+- **Novas secções** adicionadas ao template criam automaticamente linhas de valor em **todos** os projetos já vinculados.
+- **Remoção de secções** só é aplicada quando não existem valores associados (evita perda de dados).
+- Seed inclui exemplos (onboarding, assessment, migração de BD, DR, etc.).
+
+### Versionamento de projetos
+
+- Snapshots em JSON em `ProjectVersion` a cada alteração relevante, com **autor**, **tipo** e **nota**.
+- Página de histórico com **diff agregado** (texto + Markdown das secções) entre duas versões (`?v1=&v2=`) e **restauração** de snapshot.
+
+### Horas, tickets e busca
+
+- **Lançamento de horas** por projeto (`TimeEntry`) com data, horas e descrição.
+- **API de tickets** (`Ticket`) associáveis a cliente, servidor e projeto.
+- **Busca e filtros** em `/t/[tenant]/search`: texto, escopo (tudo / wiki / clientes / servidores / projetos), cliente, template, tag, ambiente, status, responsável (id de utilizador).
+
+### Ficheiros importantes no repositório
+
+| Área | Localização |
+|------|-------------|
+| Modelo de dados | `prisma/schema.prisma` |
+| Migração inicial | `prisma/migrations/0_init/migration.sql` |
+| Dados de demonstração | `prisma/seed.ts` (tenant `demo`, cliente `acme`, templates, wiki, projeto) |
+| Variáveis de ambiente (exemplo) | `.env.example` |
+| Postgres local | `docker-compose.yml` |
+| Rotas da app | `src/app/t/...`, `src/app/login`, APIs em `src/app/api/...` |
+
+### Evoluções recomendadas (fora do âmbito inicial)
+
+- Painel para **criação e gestão de tenants** e convites de membros (além do fluxo demo/seed).
+- **Busca full-text** (índices PostgreSQL `tsvector` ou motor dedicado) para grandes volumes.
+- **Anexos** em armazenamento cloud com URLs assinadas e políticas de retenção.
+
 ## Stack
 
 - Next.js 14 (App Router), TypeScript, Tailwind CSS
