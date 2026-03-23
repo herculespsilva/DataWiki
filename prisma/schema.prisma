@@ -1,0 +1,385 @@
+// DataWiki — documentação corporativa multi-tenant (PostgreSQL)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TenantRole {
+  OWNER
+  ADMIN
+  EDITOR
+  VIEWER
+}
+
+enum WikiChangeType {
+  CREATE
+  UPDATE
+  RESTORE
+}
+
+enum ProjectSectionFieldType {
+  MARKDOWN
+  TEXT
+  LONG_TEXT
+  CHECKLIST
+  BOOLEAN
+}
+
+enum ProjectChangeType {
+  CREATE
+  UPDATE
+  RESTORE
+}
+
+// ——— NextAuth ———
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  azureAdId     String?   @unique
+
+  accounts      Account[]
+  sessions      Session[]
+
+  memberships   TenantMember[]
+  wikiVersions  WikiPageVersion[] @relation("WikiVersionAuthor")
+  projectVersions ProjectVersion[] @relation("ProjectVersionAuthor")
+  timeEntries   TimeEntry[]
+  attachments   Attachment[] @relation("AttachmentUploader")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ——— Multi-tenant ———
+model Tenant {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members          TenantMember[]
+  clients          Client[]
+  wikiPages        WikiPage[]
+  servers          Server[]
+  projectTemplates ProjectTemplate[]
+  projects         Project[]
+  tickets          Ticket[]
+  timeEntries      TimeEntry[]
+  attachments      Attachment[]
+}
+
+model TenantMember {
+  id        String     @id @default(cuid())
+  tenantId  String
+  userId    String
+  role      TenantRole @default(EDITOR)
+  createdAt DateTime   @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
+  @@index([userId])
+}
+
+// ——— Cliente (organização documentada) ———
+model Client {
+  id             String   @id @default(cuid())
+  tenantId       String
+  name           String
+  slug           String
+  bodyMarkdown   String   @db.Text // página principal do cliente
+  tags           String[] @default([])
+  environment    String?
+  status         String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  wikiPages  WikiPage[]
+  servers    Server[]
+  projects   Project[]
+  tickets    Ticket[]
+  attachments Attachment[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId])
+}
+
+// ——— Wiki (árvore de páginas / subpáginas) ———
+model WikiPage {
+  id              String   @id @default(cuid())
+  tenantId        String
+  clientId        String
+  parentId        String?
+  title           String
+  slug            String
+  contentMarkdown String   @db.Text
+  sortOrder       Int      @default(0)
+  tags            String[] @default([])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant   Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client   Client      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  parent   WikiPage?   @relation("WikiTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children WikiPage[]  @relation("WikiTree")
+  versions WikiPageVersion[]
+  attachments Attachment[]
+
+  @@unique([clientId, slug])
+  @@index([tenantId])
+  @@index([clientId, parentId])
+}
+
+model WikiPageVersion {
+  id               String         @id @default(cuid())
+  wikiPageId       String
+  version          Int
+  title            String
+  contentMarkdown  String         @db.Text
+  previousTitle    String?
+  previousContent  String?        @db.Text
+  changeNote       String?
+  changeType       WikiChangeType @default(UPDATE)
+  authorId         String
+  createdAt        DateTime       @default(now())
+
+  wikiPage WikiPage @relation(fields: [wikiPageId], references: [id], onDelete: Cascade)
+  author   User     @relation("WikiVersionAuthor", fields: [authorId], references: [id])
+
+  @@unique([wikiPageId, version])
+  @@index([wikiPageId, createdAt])
+}
+
+// ——— Servidores ———
+model Server {
+  id             String   @id @default(cuid())
+  tenantId       String
+  clientId       String
+  hostname       String
+  ipAddress      String?
+  role           String?
+  environment    String?
+  status         String?
+  notesMarkdown  String   @db.Text @default("")
+  tags           String[] @default([])
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  tenant  Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client  Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  tickets Ticket[]
+
+  @@unique([clientId, hostname])
+  @@index([tenantId])
+  @@index([clientId])
+}
+
+// ——— Template de projeto (estrutura mestra no banco) ———
+model ProjectTemplate {
+  id          String   @id @default(cuid())
+  tenantId    String
+  name        String
+  slug        String
+  description String?  @db.Text
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant   Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sections ProjectTemplateSection[]
+  projects Project[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId])
+}
+
+model ProjectTemplateSection {
+  id         String                  @id @default(cuid())
+  templateId String
+  key        String
+  title      String
+  sortOrder  Int                     @default(0)
+  fieldType  ProjectSectionFieldType @default(MARKDOWN)
+  helpText   String?
+
+  template ProjectTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  values   ProjectSectionValue[]
+
+  @@unique([templateId, key])
+  @@index([templateId, sortOrder])
+}
+
+// ——— Instância de projeto (dados preenchidos; estrutura vem do template) ———
+model Project {
+  id              String   @id @default(cuid())
+  tenantId        String
+  clientId        String
+  templateId      String
+  name            String
+  slug            String
+  status          String   @default("ativo")
+  assigneeUserId  String?
+  tags            String[] @default([])
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  tenant   Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client   Client                 @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  template ProjectTemplate        @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  values   ProjectSectionValue[]
+  versions ProjectVersion[]
+  tickets  Ticket[]
+  timeEntries TimeEntry[]
+  attachments Attachment[]
+
+  @@unique([clientId, slug])
+  @@index([tenantId])
+  @@index([templateId])
+}
+
+model ProjectSectionValue {
+  id          String   @id @default(cuid())
+  projectId   String
+  sectionId   String
+  markdown    String?  @db.Text
+  textValue   String?  @db.Text
+  boolValue   Boolean?
+  checklist   Json?
+  notes       String?  @db.Text
+  completed   Boolean  @default(false)
+  updatedAt   DateTime @updatedAt
+
+  project Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  section ProjectTemplateSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, sectionId])
+}
+
+model ProjectVersion {
+  id           String            @id @default(cuid())
+  projectId    String
+  version      Int
+  snapshot     Json
+  changeNote   String?
+  changeType   ProjectChangeType @default(UPDATE)
+  authorId     String
+  createdAt    DateTime          @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  author  User    @relation("ProjectVersionAuthor", fields: [authorId], references: [id])
+
+  @@unique([projectId, version])
+  @@index([projectId, createdAt])
+}
+
+// ——— Tickets e horas ———
+model Ticket {
+  id         String   @id @default(cuid())
+  tenantId   String
+  title      String
+  externalId String?
+  status     String   @default("aberto")
+  clientId   String?
+  serverId   String?
+  projectId  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client  Client?  @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  server  Server?  @relation(fields: [serverId], references: [id], onDelete: SetNull)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([clientId])
+  @@index([projectId])
+}
+
+model TimeEntry {
+  id          String   @id @default(cuid())
+  tenantId    String
+  projectId   String
+  userId      String
+  hours       Decimal  @db.Decimal(10, 2)
+  workedDate  DateTime @db.Date
+  description String?  @db.Text
+  createdAt   DateTime @default(now())
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([projectId])
+}
+
+model Attachment {
+  id          String   @id @default(cuid())
+  tenantId    String
+  clientId    String?
+  wikiPageId  String?
+  projectId   String?
+  fileName    String
+  mimeType    String
+  sizeBytes   Int
+  storageKey  String
+  uploadedById String
+  createdAt   DateTime @default(now())
+
+  tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client     Client?   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  wikiPage   WikiPage? @relation(fields: [wikiPageId], references: [id], onDelete: Cascade)
+  project    Project?  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  uploadedBy User      @relation("AttachmentUploader", fields: [uploadedById], references: [id])
+
+  @@index([tenantId])
+  @@index([clientId])
+  @@index([wikiPageId])
+  @@index([projectId])
+}
